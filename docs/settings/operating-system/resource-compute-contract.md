@@ -1,4 +1,4 @@
-# Resource and Compute Contract
+# Resource & Compute Contract
 
 Status: proposed.
 
