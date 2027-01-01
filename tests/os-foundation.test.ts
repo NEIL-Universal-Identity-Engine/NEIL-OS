@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LifecycleError,
   ModuleLifecycleManager,
   ModuleRegistry,
   ModuleRegistryError,
@@ -7,32 +8,47 @@ import {
   type SystemModuleManifest
 } from "../src/index.js";
 
-const manifest = (id: string, dependencies: SystemModuleManifest["dependencies"] = []): SystemModuleManifest => ({
+const digest = "a".repeat(64);
+const manifest = (id: string, dependencies: SystemModuleManifest["dependencies"] = [], version = "1.0.0"): SystemModuleManifest => ({
   id,
-  version: "1.0.0",
+  version,
   contractVersion: "1",
   entrypoint: "runtime/main.js",
   dependencies,
   capabilities: ["app.lifecycle"],
   requestedPermissions: [],
   supportedRuntimes: ["web"],
-  integrity: { algorithm: "sha256", digest: "placeholder-digest" }
+  integrity: { algorithm: "sha256", digest }
 });
 
+const passingGate = {
+  verifyIntegrity: async () => true,
+  authorizeActivation: async () => true
+};
+
 describe("NEIL OS foundation", () => {
-  it("validates canonical module manifests", () => {
+  it("validates canonical module manifests and rejects malformed runtime input", () => {
     expect(validateModuleManifest(manifest("app-shell"))).toEqual([]);
+    expect(validateModuleManifest(null as unknown as SystemModuleManifest).map(issue => issue.code)).toContain("INVALID_MANIFEST");
   });
 
-  it("rejects path traversal and duplicate capabilities", () => {
+  it("rejects traversal across POSIX and Windows path forms", () => {
+    for (const entrypoint of ["../escape.js", "..\\escape.js", "C:\\runtime\\main.js", "/absolute/main.js", "runtime//main.js"]) {
+      const codes = validateModuleManifest({ ...manifest("unsafe"), entrypoint }).map(issue => issue.code);
+      expect(codes).toContain("INVALID_ENTRYPOINT");
+    }
+  });
+
+  it("rejects duplicate capabilities, malformed dependency ranges and invalid digest metadata", () => {
     const invalid = {
-      ...manifest("unsafe"),
-      entrypoint: "../escape.js",
-      capabilities: ["device.read", "device.read"]
+      ...manifest("unsafe", [{ moduleId: "runtime", versionRange: "latest", optional: false }]),
+      capabilities: ["device.read", "device.read"],
+      integrity: { algorithm: "sha256", digest: "placeholder-digest" }
     };
     const codes = validateModuleManifest(invalid).map(issue => issue.code);
-    expect(codes).toContain("INVALID_ENTRYPOINT");
+    expect(codes).toContain("INVALID_VERSION_RANGE");
     expect(codes).toContain("DUPLICATE_CAPABILITY");
+    expect(codes).toContain("INVALID_INTEGRITY");
   });
 
   it("rejects duplicate registration and missing required dependencies", () => {
@@ -43,26 +59,93 @@ describe("NEIL OS foundation", () => {
     expect(() => registry.planActivation("desktop")).toThrow("Required dependency is not registered");
   });
 
-  it("plans dependencies before dependants and ignores missing optional dependencies", () => {
+  it("plans compatible dependencies before dependants and ignores missing optional dependencies", () => {
     const registry = new ModuleRegistry();
-    registry.register(manifest("runtime"));
+    registry.register(manifest("runtime", [], "1.4.2"));
     registry.register(manifest("shell", [
-      { moduleId: "runtime", versionRange: "^1.0.0", optional: false },
+      { moduleId: "runtime", versionRange: "^1.2.0", optional: false },
       { moduleId: "theme", versionRange: "^1.0.0", optional: true }
     ]));
     expect(registry.planActivation("shell")).toEqual(["runtime", "shell"]);
   });
 
-  it("requires independent integrity and authority gates before ready", async () => {
+  it("rejects a registered dependency whose version does not satisfy the required range", () => {
+    const registry = new ModuleRegistry();
+    registry.register(manifest("runtime", [], "2.0.0"));
+    registry.register(manifest("shell", [{ moduleId: "runtime", versionRange: "^1.0.0", optional: false }]));
+    expect(() => registry.planActivation("shell")).toThrow("does not satisfy");
+    try {
+      registry.planActivation("shell");
+    } catch (error) {
+      expect(error).toMatchObject({ code: "DEPENDENCY_VERSION_MISMATCH" });
+    }
+  });
+
+  it("does not permit callers to transition directly into ready", async () => {
     const lifecycle = new ModuleLifecycleManager();
     lifecycle.register("shell");
     lifecycle.transition("shell", "validated");
-    const denied = {
+    expect(() => lifecycle.transition("shell", "ready")).toThrow(LifecycleError);
+    await lifecycle.authorizeAndPrepare("shell", [], passingGate);
+    expect(lifecycle.getState("shell")).toBe("ready");
+  });
+
+  it("fails closed when integrity verification rejects or throws", async () => {
+    const rejected = new ModuleLifecycleManager();
+    rejected.register("rejected");
+    rejected.transition("rejected", "validated");
+    await expect(rejected.authorizeAndPrepare("rejected", [], {
+      verifyIntegrity: async () => false,
+      authorizeActivation: async () => true
+    })).rejects.toMatchObject({ code: "INTEGRITY_REJECTED" });
+    expect(rejected.getState("rejected")).toBe("failed");
+
+    const thrown = new ModuleLifecycleManager();
+    thrown.register("thrown");
+    thrown.transition("thrown", "validated");
+    await expect(thrown.authorizeAndPrepare("thrown", [], {
+      verifyIntegrity: async () => { throw new Error("verifier unavailable"); },
+      authorizeActivation: async () => true
+    })).rejects.toMatchObject({ code: "GATE_FAILURE" });
+    expect(thrown.getState("thrown")).toBe("failed");
+  });
+
+  it("fails closed when authorization rejects or throws", async () => {
+    const rejected = new ModuleLifecycleManager();
+    rejected.register("rejected");
+    rejected.transition("rejected", "validated");
+    await expect(rejected.authorizeAndPrepare("rejected", [], {
       verifyIntegrity: async () => true,
       authorizeActivation: async () => false
+    })).rejects.toMatchObject({ code: "AUTHORIZATION_REJECTED" });
+    expect(rejected.getState("rejected")).toBe("failed");
+
+    const thrown = new ModuleLifecycleManager();
+    thrown.register("thrown");
+    thrown.transition("thrown", "validated");
+    await expect(thrown.authorizeAndPrepare("thrown", [], {
+      verifyIntegrity: async () => true,
+      authorizeActivation: async () => { throw new Error("authority unavailable"); }
+    })).rejects.toMatchObject({ code: "GATE_FAILURE" });
+    expect(thrown.getState("thrown")).toBe("failed");
+  });
+
+  it("prevents concurrent preparation and re-runs gates before recovery", async () => {
+    const lifecycle = new ModuleLifecycleManager();
+    lifecycle.register("shell");
+    lifecycle.transition("shell", "validated");
+    let release!: () => void;
+    const gate = {
+      verifyIntegrity: () => new Promise<boolean>(resolve => { release = () => resolve(true); }),
+      authorizeActivation: async () => true
     };
-    await expect(lifecycle.authorizeAndPrepare("shell", [], denied)).rejects.toThrow("not authorized");
-    expect(lifecycle.getState("shell")).toBe("failed");
+    const pending = lifecycle.authorizeAndPrepare("shell", [], gate);
+    await expect(lifecycle.authorizeAndPrepare("shell", [], passingGate)).rejects.toMatchObject({ code: "PREPARATION_IN_PROGRESS" });
+    release();
+    await pending;
+    lifecycle.transition("shell", "degraded");
+    await lifecycle.authorizeAndPrepare("shell", [], passingGate);
+    expect(lifecycle.getState("shell")).toBe("ready");
   });
 
   it("does not permit direct registered-to-running or retired reactivation", () => {
