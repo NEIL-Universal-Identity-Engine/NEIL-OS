@@ -86,7 +86,7 @@ describe("NEIL OS foundation", () => {
     lifecycle.register("shell");
     lifecycle.transition("shell", "validated");
     expect(() => lifecycle.transition("shell", "ready")).toThrow(LifecycleError);
-    await lifecycle.authorizeAndPrepare("shell", [], passingGate);
+    await lifecycle.authorizeAndPrepare("shell", passingGate);
     expect(lifecycle.getState("shell")).toBe("ready");
   });
 
@@ -94,7 +94,7 @@ describe("NEIL OS foundation", () => {
     const rejected = new ModuleLifecycleManager();
     rejected.register("rejected");
     rejected.transition("rejected", "validated");
-    await expect(rejected.authorizeAndPrepare("rejected", [], {
+    await expect(rejected.authorizeAndPrepare("rejected", {
       verifyIntegrity: async () => false,
       authorizeActivation: async () => true
     })).rejects.toMatchObject({ code: "INTEGRITY_REJECTED" });
@@ -103,7 +103,7 @@ describe("NEIL OS foundation", () => {
     const thrown = new ModuleLifecycleManager();
     thrown.register("thrown");
     thrown.transition("thrown", "validated");
-    await expect(thrown.authorizeAndPrepare("thrown", [], {
+    await expect(thrown.authorizeAndPrepare("thrown", {
       verifyIntegrity: async () => { throw new Error("verifier unavailable"); },
       authorizeActivation: async () => true
     })).rejects.toMatchObject({ code: "GATE_FAILURE" });
@@ -114,7 +114,7 @@ describe("NEIL OS foundation", () => {
     const rejected = new ModuleLifecycleManager();
     rejected.register("rejected");
     rejected.transition("rejected", "validated");
-    await expect(rejected.authorizeAndPrepare("rejected", [], {
+    await expect(rejected.authorizeAndPrepare("rejected", {
       verifyIntegrity: async () => true,
       authorizeActivation: async () => false
     })).rejects.toMatchObject({ code: "AUTHORIZATION_REJECTED" });
@@ -123,7 +123,7 @@ describe("NEIL OS foundation", () => {
     const thrown = new ModuleLifecycleManager();
     thrown.register("thrown");
     thrown.transition("thrown", "validated");
-    await expect(thrown.authorizeAndPrepare("thrown", [], {
+    await expect(thrown.authorizeAndPrepare("thrown", {
       verifyIntegrity: async () => true,
       authorizeActivation: async () => { throw new Error("authority unavailable"); }
     })).rejects.toMatchObject({ code: "GATE_FAILURE" });
@@ -132,19 +132,19 @@ describe("NEIL OS foundation", () => {
 
   it("prevents concurrent preparation and re-runs gates before recovery", async () => {
     const lifecycle = new ModuleLifecycleManager();
-    lifecycle.register("shell");
+    lifecycle.register("shell", ["app.lifecycle"]);
     lifecycle.transition("shell", "validated");
     let release!: () => void;
     const gate = {
       verifyIntegrity: () => new Promise<boolean>(resolve => { release = () => resolve(true); }),
       authorizeActivation: async () => true
     };
-    const pending = lifecycle.authorizeAndPrepare("shell", [], gate);
-    await expect(lifecycle.authorizeAndPrepare("shell", [], passingGate)).rejects.toMatchObject({ code: "PREPARATION_IN_PROGRESS" });
+    const pending = lifecycle.authorizeAndPrepare("shell", gate);
+    await expect(lifecycle.authorizeAndPrepare("shell", passingGate)).rejects.toMatchObject({ code: "PREPARATION_IN_PROGRESS" });
     release();
     await pending;
     lifecycle.transition("shell", "degraded");
-    await lifecycle.authorizeAndPrepare("shell", [], passingGate);
+    await lifecycle.authorizeAndPrepare("shell", passingGate);
     expect(lifecycle.getState("shell")).toBe("ready");
   });
 
