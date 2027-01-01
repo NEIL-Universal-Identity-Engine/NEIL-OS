@@ -7,6 +7,7 @@ export type RegistryErrorCode =
   | "DUPLICATE_MODULE"
   | "INVALID_MANIFEST"
   | "DEPENDENCY_MISSING"
+  | "DEPENDENCY_VERSION_MISMATCH"
   | "DEPENDENCY_CYCLE";
 
 export class ModuleRegistryError extends Error {
@@ -18,6 +19,61 @@ export class ModuleRegistryError extends Error {
     super(message);
     this.name = "ModuleRegistryError";
   }
+}
+
+interface ParsedVersion {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly string[];
+}
+
+function parseVersion(value: string): ParsedVersion {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/.exec(value);
+  if (!match) throw new Error(`Invalid semantic version: ${value}`);
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : []
+  };
+}
+
+function compareVersions(left: ParsedVersion, right: ParsedVersion): number {
+  for (const key of ["major", "minor", "patch"] as const) {
+    if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1;
+  }
+  if (left.prerelease.length === 0 && right.prerelease.length === 0) return 0;
+  if (left.prerelease.length === 0) return 1;
+  if (right.prerelease.length === 0) return -1;
+  const length = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let index = 0; index < length; index += 1) {
+    const a = left.prerelease[index];
+    const b = right.prerelease[index];
+    if (a === undefined) return -1;
+    if (b === undefined) return 1;
+    if (a === b) continue;
+    const aNumeric = /^\d+$/.test(a);
+    const bNumeric = /^\d+$/.test(b);
+    if (aNumeric && bNumeric) return Number(a) < Number(b) ? -1 : 1;
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+}
+
+function satisfiesVersionRange(versionText: string, range: string): boolean {
+  if (range === "*") return true;
+  const operator = range.startsWith("^") || range.startsWith("~") ? range[0] : "";
+  const requested = parseVersion(operator ? range.slice(1) : range);
+  const actual = parseVersion(versionText);
+  const comparison = compareVersions(actual, requested);
+  if (!operator) return comparison === 0;
+  if (comparison < 0) return false;
+  if (operator === "~") return actual.major === requested.major && actual.minor === requested.minor;
+  if (requested.major > 0) return actual.major === requested.major;
+  if (requested.minor > 0) return actual.major === 0 && actual.minor === requested.minor;
+  return actual.major === 0 && actual.minor === 0 && actual.patch === requested.patch;
 }
 
 /**
@@ -70,11 +126,20 @@ export class ModuleRegistry {
       }
       visiting.add(id);
       for (const dependency of manifest.dependencies) {
-        if (!this.#modules.has(dependency.moduleId)) {
+        const installed = this.#modules.get(dependency.moduleId);
+        if (!installed) {
           if (dependency.optional) continue;
           throw new ModuleRegistryError(
             "DEPENDENCY_MISSING",
             `Required dependency is not registered: ${dependency.moduleId}`
+          );
+        }
+        if (!satisfiesVersionRange(installed.version, dependency.versionRange)) {
+          if (dependency.optional) continue;
+          throw new ModuleRegistryError(
+            "DEPENDENCY_VERSION_MISMATCH",
+            `Dependency ${dependency.moduleId}@${installed.version} does not satisfy ${dependency.versionRange} required by ${id}`,
+            [id, dependency.moduleId, installed.version, dependency.versionRange]
           );
         }
         visit(dependency.moduleId);
