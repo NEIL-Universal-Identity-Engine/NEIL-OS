@@ -148,6 +148,22 @@ describe("NEIL OS foundation", () => {
     expect(lifecycle.getState("shell")).toBe("ready");
   });
 
+  it("authorizes only the permission snapshot supplied at trusted registration", async () => {
+    const lifecycle = new ModuleLifecycleManager();
+    lifecycle.register("storage-module", ["storage.read"]);
+    lifecycle.transition("storage-module", "validated");
+    let observed: readonly string[] = [];
+    await lifecycle.authorizeAndPrepare("storage-module", {
+      verifyIntegrity: async () => true,
+      authorizeActivation: async (_moduleId, permissions) => {
+        observed = permissions;
+        return true;
+      }
+    });
+    expect(observed).toEqual(["storage.read"]);
+    expect(lifecycle.getState("storage-module")).toBe("ready");
+  });
+
   it("does not permit direct registered-to-running or retired reactivation", () => {
     const lifecycle = new ModuleLifecycleManager();
     lifecycle.register("shell");
