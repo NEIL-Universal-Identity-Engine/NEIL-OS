@@ -13,11 +13,11 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      # Validate the actual PR head commit. GitHub's synthetic merge ref
-      # was intermittently unavailable to checkout in this repository.
+      # Checkout the branch name for both push and pull_request events.
+      # Do not pass a raw commit SHA as a branch ref.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.head_ref || github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
