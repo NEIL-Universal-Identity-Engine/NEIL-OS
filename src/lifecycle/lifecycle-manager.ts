@@ -34,13 +34,23 @@ const transitions: Readonly<Record<ModuleLifecycleState, readonly ModuleLifecycl
 
 export class ModuleLifecycleManager {
   readonly #states = new Map<string, ModuleLifecycleState>();
+  readonly #requestedPermissions = new Map<string, readonly string[]>();
   readonly #preparing = new Set<string>();
 
-  register(moduleId: string): void {
+  /**
+   * Register from the trusted, validated registry record. Permissions are
+   * snapshotted here so preparation cannot substitute a caller-provided list.
+   */
+  register(moduleId: string, requestedPermissions: readonly string[] = []): void {
     if (this.#states.has(moduleId)) {
       throw new LifecycleError("INVALID_TRANSITION", `Lifecycle already exists: ${moduleId}`);
     }
+    if (requestedPermissions.some(permission => !permission.trim()) ||
+        new Set(requestedPermissions).size !== requestedPermissions.length) {
+      throw new LifecycleError("INVALID_TRANSITION", `Invalid declared permissions for module: ${moduleId}`);
+    }
     this.#states.set(moduleId, "registered");
+    this.#requestedPermissions.set(moduleId, [...requestedPermissions]);
   }
 
   getState(moduleId: string): ModuleLifecycleState | undefined {
@@ -64,7 +74,6 @@ export class ModuleLifecycleManager {
    */
   async authorizeAndPrepare(
     moduleId: string,
-    requestedPermissions: readonly string[],
     gate: ActivationGate
   ): Promise<void> {
     const current = this.#states.get(moduleId);
@@ -81,7 +90,8 @@ export class ModuleLifecycleManager {
       if (!(await gate.verifyIntegrity(moduleId))) {
         throw new LifecycleError("INTEGRITY_REJECTED", `Integrity verification failed: ${moduleId}`);
       }
-      if (!(await gate.authorizeActivation(moduleId, [...requestedPermissions]))) {
+      const declaredPermissions = this.#requestedPermissions.get(moduleId) ?? [];
+      if (!(await gate.authorizeActivation(moduleId, [...declaredPermissions]))) {
         throw new LifecycleError("AUTHORIZATION_REJECTED", `Activation was not authorized: ${moduleId}`);
       }
       this.#states.set(moduleId, "ready");
