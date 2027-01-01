@@ -1,6 +1,19 @@
 # NEIL OS Foundation Implementation Status
 
-**Status:** Initial executable foundation under review. This is an application operating environment above host operating systems and cloud runtimes, not a native kernel.
+**Status:** Initial executable foundation and architecture baseline under review. This is an application operating environment above host operating systems and cloud runtimes, not a native kernel.
+
+## Architecture baseline
+
+The [NEIL Software Foundation Architecture Contract](NEIL-SOFTWARE-FOUNDATION-CONTRACT.md) now defines:
+- system ownership boundaries;
+- five architecture layers;
+- universal module manifest requirements;
+- input-process-output flow;
+- security and resource invariants;
+- minimum conformance gates;
+- staged implementation sequence.
+
+This is an approved-for-review design baseline, not evidence that every component exists in executable form.
 
 ## Implemented in this change
 
@@ -11,6 +24,7 @@
 - Dependency-first activation planning with missing-required-dependency and cycle detection.
 - Explicit module lifecycle state machine.
 - Activation preparation gated by independent integrity verification and authorization callbacks.
+- Master architecture contract for the wider NEIL Software Foundation.
 
 ## Security boundary
 
@@ -21,6 +35,7 @@ The registry stores metadata and plans dependencies; it does not execute entrypo
 - Dynamic module loading, process isolation or sandboxing.
 - Actual package installation, signature verification or trusted key management.
 - Resource quotas, scheduling, storage, networking or device drivers.
+- System Bus, process supervisor or runtime host.
 - Desktop shell, graphical interface or native OS kernel.
 - NUIE network integration or Mells Compute Engine integration.
 - Persistent registry/state storage, event bus, crash recovery or rollback.
@@ -31,5 +46,6 @@ The registry stores metadata and plans dependencies; it does not execute entrypo
 2. Add cycle, semver dependency-range and adversarial manifest tests.
 3. Implement a trusted integrity-verification boundary and NUIE authorization adapter.
 4. Add runtime isolation and resource-control contracts before any executable module loading.
-5. Integrate one harmless sample module end-to-end, then validate failure isolation.
-6. Add Mells integration only after its official compute contract is supplied and approved.
+5. Implement System Bus and typed input/output contract conformance.
+6. Integrate one harmless sample module end-to-end, then validate failure isolation.
+7. Add Mells integration only after its official compute contract is supplied and approved.
