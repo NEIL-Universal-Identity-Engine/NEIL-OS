@@ -68,7 +68,8 @@ export class ModuleLifecycleManager {
     gate: ActivationGate
   ): Promise<void> {
     const current = this.#states.get(moduleId);
-    if (!current || !["validated", "degraded", "stopped"].includes(current)) {
+    const preparableStates: readonly ModuleLifecycleState[] = ["validated", "degraded", "stopped"];
+    if (!current || !preparableStates.includes(current)) {
       throw new LifecycleError("INVALID_TRANSITION", `Module cannot be prepared from state ${current ?? "unknown"}: ${moduleId}`);
     }
     if (this.#preparing.has(moduleId)) {
