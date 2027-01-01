@@ -1,0 +1,16 @@
+{
+  "name": "@neil-os/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NEIL-OS — Universal Developer Operating Environment and Future Operating System Architecture",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.8"
+  }
+}
