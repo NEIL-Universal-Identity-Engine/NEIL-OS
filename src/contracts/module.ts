@@ -114,10 +114,9 @@ export function validateModuleManifest(
         typeof item.moduleId !== "string" ||
         !idPattern.test(item.moduleId) ||
         typeof item.versionRange !== "string" ||
-        !versionRangePattern.test(item.versionRange) ||
         typeof item.optional !== "boolean"
       ) {
-        add("INVALID_DEPENDENCY", `dependencies[${index}]`, "Dependency requires a valid moduleId, supported versionRange and boolean optional flag");
+        add("INVALID_DEPENDENCY", `dependencies[${index}]`, "Dependency requires a valid moduleId, string versionRange and boolean optional flag");
         continue;
       }
       dependencyIds.push(item.moduleId);
