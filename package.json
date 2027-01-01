@@ -2,7 +2,7 @@
   "name": "@neil-os/core",
   "version": "0.1.0",
   "private": true,
-  "description": "NEIL OS universal application operating environment foundation",
+  "description": "NEIL-OS — Universal Developer Operating Environment and Future Operating System Architecture",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
